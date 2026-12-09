@@ -920,10 +920,65 @@ function Parametres({data,api}){
       </label>
     </div>
     <div style={{background:COLORS.pendingBg,border:`1px solid ${COLORS.pending}30`,borderRadius:14,padding:15}}>
-      <div style={{fontWeight:700,color:COLORS.pending,marginBottom:7,fontSize:13.5}}>Facturation électronique obligatoire (sept. 2026)</div>
-      <div style={{fontSize:12.5,color:COLORS.ink,lineHeight:1.6}}>À partir de septembre 2026, toutes les factures B2B doivent être émises en format électronique. Assurez-vous que votre SIRET et N° TVA sont bien renseignés.</div>
+      <div style={{fontWeight:700,color:COLORS.pending,marginBottom:7,fontSize:13.5}}>Facturation électronique obligatoire</div>
+      <div style={{fontSize:12.5,color:COLORS.ink,lineHeight:1.6}}>Depuis septembre 2026, toutes les entreprises doivent pouvoir recevoir des factures électroniques. À partir du 1er septembre 2027, les TPE et PME devront aussi émettre leurs factures B2B en format électronique via une plateforme agréée. Assurez-vous que votre SIRET et N° TVA sont bien renseignés.</div>
     </div>
+    <SuppressionCompte/>
   </div>;
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// SUPPRESSION DE COMPTE (exigée par Apple et Google)
+// ═══════════════════════════════════════════════════════════════
+function SuppressionCompte({ discret }) {
+  const [ouvert, setOuvert] = useState(false);
+  const [saisie, setSaisie] = useState("");
+  const [enCours, setEnCours] = useState(false);
+  const [erreur, setErreur] = useState("");
+
+  const supprimer = async () => {
+    setEnCours(true); setErreur("");
+    try {
+      const res = await appelerFonction("delete-account", {});
+      if (!res?.ok) throw new Error(res?.error || "La suppression a échoué.");
+      try { localStorage.removeItem("gestchantier_data"); } catch (e) {}
+      if (supabaseClient) await supabaseClient.auth.signOut();
+      alert("Ton compte et toutes tes données ont été supprimés.");
+      window.location.href = window.location.origin + window.location.pathname;
+    } catch (e) {
+      setErreur(e.message || "La suppression a échoué. Réessaie ou écris à contact@gestchantier.fr.");
+      setEnCours(false);
+    }
+  };
+
+  const bouton = discret
+    ? <button onClick={() => setOuvert(true)} style={{width:"100%",padding:"10px",borderRadius:10,border:"none",background:"transparent",color:COLORS.danger,fontWeight:600,fontSize:12,cursor:"pointer",marginTop:4,fontFamily:FONT_BODY}}>Supprimer mon compte</button>
+    : <div style={{background:"#fff",border:`1px solid ${COLORS.line}`,borderRadius:14,padding:18,marginTop:14}}>
+        <div style={{fontWeight:700,fontSize:14,color:COLORS.ink,marginBottom:6}}>Supprimer mon compte</div>
+        <div style={{fontSize:12.5,color:COLORS.inkSoft,marginBottom:14,lineHeight:1.5}}>Supprime définitivement ton compte, toutes tes données (clients, chantiers, devis, factures, agenda) et annule ton abonnement.</div>
+        <button style={btnD} onClick={() => setOuvert(true)}>Supprimer mon compte</button>
+      </div>;
+
+  return <>
+    {bouton}
+    {ouvert && <Modal title="Supprimer mon compte" onClose={() => { if (!enCours) { setOuvert(false); setSaisie(""); setErreur(""); } }}>
+      <div style={{fontSize:13.5,color:COLORS.ink,lineHeight:1.6,marginBottom:12}}>
+        Cette action est <b>définitive</b>. Ton compte, tes clients, chantiers, devis, factures, rendez-vous, tâches et heures seront effacés, et ton abonnement sera annulé.
+      </div>
+      <div style={{fontSize:13,color:COLORS.inkSoft,lineHeight:1.6,marginBottom:14}}>
+        Pense à exporter ou imprimer tes factures avant : tu dois les conserver pour ta comptabilité.
+      </div>
+      <IR label="Pour confirmer, tape SUPPRIMER">
+        <input style={inp} value={saisie} onChange={e => setSaisie(e.target.value)} autoCapitalize="characters" disabled={enCours}/>
+      </IR>
+      {erreur && <div style={{fontSize:12.5,color:COLORS.danger,marginBottom:12}}>{erreur}</div>}
+      <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+        <button style={{...btnD,background:"transparent",color:COLORS.inkSoft}} disabled={enCours} onClick={() => { setOuvert(false); setSaisie(""); setErreur(""); }}>Annuler</button>
+        <button style={{...btnP,background:COLORS.danger,opacity:(saisie.trim().toUpperCase()==="SUPPRIMER" && !enCours)?1:0.5}} disabled={saisie.trim().toUpperCase()!=="SUPPRIMER" || enCours} onClick={supprimer}>{enCours ? "Suppression..." : "Supprimer définitivement"}</button>
+      </div>
+    </Modal>}
+  </>;
 }
 
 
@@ -1003,6 +1058,7 @@ function PageAbonnement({ session, statut, onRefresh, onLogout }) {
         <button onClick={onLogout} style={{width:"100%",padding:"10px",borderRadius:10,border:"none",background:"transparent",color:COLORS.line,fontWeight:600,fontSize:12,cursor:"pointer",marginTop:4,fontFamily:FONT_BODY}}>
           Se déconnecter
         </button>
+        <SuppressionCompte discret/>
       </div>
     </div>
   );
