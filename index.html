@@ -969,6 +969,9 @@ function SuppressionCompte({ discret }) {
       <div style={{fontSize:13,color:COLORS.inkSoft,lineHeight:1.6,marginBottom:14}}>
         Pense à exporter ou imprimer tes factures avant : tu dois les conserver pour ta comptabilité.
       </div>
+      <div style={{fontSize:13,color:COLORS.inkSoft,lineHeight:1.6,marginBottom:14}}>
+        Si tu t'es abonné depuis l'App Store ou Google Play, résilie aussi l'abonnement dans les réglages de ton téléphone : le store continue de facturer tant qu'il n'est pas résilié.
+      </div>
       <IR label="Pour confirmer, tape SUPPRIMER">
         <input style={inp} value={saisie} onChange={e => setSaisie(e.target.value)} autoCapitalize="characters" disabled={enCours}/>
       </IR>
@@ -1001,8 +1004,198 @@ const appelerFonction = async (nom, body) => {
   return res.json();
 };
 
+// ═══════════════════════════════════════════════════════════════
+// ACHATS INTÉGRÉS (App Store / Google Play, gérés par RevenueCat)
+// ═══════════════════════════════════════════════════════════════
+// Clés publiques RevenueCat (faites pour être dans l'appli, ce ne sont pas des secrets).
+// Tant qu'une clé contient "A_REMPLIR", la plateforme garde le paiement Stripe actuel.
+const REVENUECAT_KEYS = {
+  ios: "appl_agtneSfVhGcGswaIxOHbBXBNRVX",
+  android: "goog_A_REMPLIR",
+};
+// Accès direct au plugin natif via le pont Capacitor, comme pour la biométrie.
+const Purchases = (typeof window !== "undefined" && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Purchases) || null;
+
+const plateformeNative = () => {
+  try {
+    if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return window.Capacitor.getPlatform();
+  } catch (e) {}
+  return "web";
+};
+
+const achatsIntegresActifs = () => {
+  const cle = REVENUECAT_KEYS[plateformeNative()];
+  return !!(Purchases && cle && !cle.includes("A_REMPLIR"));
+};
+
+let rcPret = null;        // configuration RevenueCat, une seule fois par lancement
+let rcUtilisateur = null; // utilisateur actuellement connecté côté RevenueCat
+
+const preparerAchats = async (userId) => {
+  if (!achatsIntegresActifs() || !userId) return false;
+  if (!rcPret) {
+    rcUtilisateur = userId;
+    rcPret = Purchases.configure({ apiKey: REVENUECAT_KEYS[plateformeNative()], appUserID: userId })
+      .catch(e => { rcPret = null; rcUtilisateur = null; throw e; });
+  }
+  await rcPret;
+  if (rcUtilisateur !== userId) {
+    await Purchases.logIn({ appUserID: userId });
+    rcUtilisateur = userId;
+  }
+  return true;
+};
+
+const deconnecterAchats = async () => {
+  if (!rcPret) return;
+  try { await rcPret; await Purchases.logOut(); } catch (e) {}
+  rcUtilisateur = null;
+};
+
+const aDesDroitsActifs = (customerInfo) =>
+  !!(customerInfo && customerInfo.entitlements && customerInfo.entitlements.active &&
+     Object.keys(customerInfo.entitlements.active).length > 0);
+
+const achatAnnule = (e) => !!(e && (e.userCancelled || (e.data && e.data.userCancelled) || String(e.code) === "1"));
+
+// Vérifie directement auprès du store (utile juste après un achat, avant que le serveur soit à jour).
+const verifierDroitsStore = async (userId) => {
+  try {
+    if (!(await preparerAchats(userId))) return false;
+    const { customerInfo } = await Purchases.getCustomerInfo();
+    return aDesDroitsActifs(customerInfo);
+  } catch (e) {
+    return false;
+  }
+};
+
+const PERIODES = { DAY: ["jour", "jours"], WEEK: ["semaine", "semaines"], MONTH: ["mois", "mois"], YEAR: ["an", "ans"] };
+const libellePeriode = (unite, nombre) => {
+  const p = PERIODES[unite];
+  if (!p) return "";
+  return `${nombre} ${nombre > 1 ? p[1] : p[0]}`;
+};
+
+// Écran d'abonnement sur iPhone / Android : paiement par l'App Store ou Google Play.
+function OffreStore({ session, expire, onRefresh }) {
+  const [paquet, setPaquet] = useState(null);
+  const [essaiPossible, setEssaiPossible] = useState(true);
+  const [chargement, setChargement] = useState(true);
+  const [erreur, setErreur] = useState("");
+  const [enCours, setEnCours] = useState("");
+  const ios = plateformeNative() === "ios";
+  const store = ios ? "App Store" : "Google Play";
+  const compteStore = ios ? "ton identifiant Apple" : "ton compte Google Play";
+  const reglagesStore = ios ? "Réglages > ton nom > Abonnements" : "Play Store > Paiements et abonnements > Abonnements";
+
+  const charger = async () => {
+    setChargement(true); setErreur("");
+    try {
+      await preparerAchats(session.user.id);
+      const offres = await Purchases.getOfferings();
+      const courante = offres && offres.current;
+      const paquets = (courante && courante.availablePackages) || [];
+      const p = (courante && courante.monthly) || paquets.find(x => x.packageType === "MONTHLY") || paquets[0];
+      if (!p) throw new Error("Aucune offre n'est disponible pour le moment.");
+      setPaquet(p);
+      if (ios && p.product && p.product.introPrice) {
+        try {
+          const elig = await Purchases.checkTrialOrIntroductoryPriceEligibility({ productIdentifiers: [p.product.identifier] });
+          const s = elig && elig[p.product.identifier] && elig[p.product.identifier].status;
+          setEssaiPossible(s !== 1); // 1 = déjà utilisé
+        } catch (e) {}
+      }
+    } catch (e) {
+      setErreur((e && e.message) || "Impossible de charger l'offre. Vérifie ta connexion.");
+    }
+    setChargement(false);
+  };
+
+  useEffect(() => { charger(); }, []);
+
+  const terminer = async (customerInfo, messageSiRien) => {
+    if (aDesDroitsActifs(customerInfo)) { onRefresh(); return; }
+    if (messageSiRien) alert(messageSiRien);
+  };
+
+  const acheter = async () => {
+    if (!paquet) return;
+    setEnCours("achat"); setErreur("");
+    try {
+      const res = await Purchases.purchasePackage({ aPackage: paquet });
+      await terminer(res && res.customerInfo, "Le paiement est en attente de validation par " + store + ". Réessaie dans quelques minutes avec « J'ai déjà payé, actualiser ».");
+    } catch (e) {
+      if (!achatAnnule(e)) setErreur((e && e.message) || "Le paiement n'a pas abouti.");
+    }
+    setEnCours("");
+  };
+
+  const restaurer = async () => {
+    setEnCours("restauration"); setErreur("");
+    try {
+      const res = await Purchases.restorePurchases();
+      await terminer(res && res.customerInfo, "Aucun abonnement actif n'a été trouvé sur " + compteStore + ".");
+    } catch (e) {
+      setErreur((e && e.message) || "La restauration n'a pas abouti.");
+    }
+    setEnCours("");
+  };
+
+  const produit = paquet && paquet.product;
+  const intro = produit && produit.introPrice;
+  const essaiGratuit = !!(intro && intro.price === 0 && essaiPossible);
+  const dureeEssai = essaiGratuit ? libellePeriode(intro.periodUnit, intro.periodNumberOfUnits) : "";
+  const lien = { color: COLORS.inkSoft, textDecoration: "underline" };
+
+  if (chargement) {
+    return <div style={{fontSize:14,color:COLORS.inkSoft,margin:"24px 0"}}>Chargement de l'offre...</div>;
+  }
+
+  if (!paquet) {
+    return <div style={{marginBottom:10}}>
+      <div style={{fontSize:13,color:COLORS.danger,marginBottom:14,lineHeight:1.5}}>{erreur || "Offre indisponible."}</div>
+      <button onClick={charger} style={{width:"100%",padding:"14px",borderRadius:10,border:"none",background:COLORS.accent,color:"#fff",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:FONT_BODY}}>Réessayer</button>
+    </div>;
+  }
+
+  return <>
+    <div style={{background:COLORS.lineSoft,borderRadius:14,padding:20,marginBottom:20}}>
+      <div style={{fontSize:13,fontWeight:700,color:COLORS.ink,marginBottom:6}}>Gest'Chantier Pro · abonnement mensuel</div>
+      <div style={{fontSize:32,fontWeight:800,color:COLORS.blueprint,fontFamily:FONT_MONO}}>{produit.priceString}<span style={{fontSize:15,fontWeight:600,color:COLORS.inkSoft,fontFamily:FONT_BODY}}>/mois</span></div>
+      {essaiGratuit && <div style={{fontSize:13,color:COLORS.inkSoft,marginTop:6}}>{dureeEssai} d'essai gratuit, puis {produit.priceString}/mois</div>}
+    </div>
+
+    <ul style={{textAlign:"left",fontSize:13,color:COLORS.ink,marginBottom:20,paddingLeft:20,lineHeight:1.8}}>
+      <li>Gestion illimitée de chantiers, devis et factures</li>
+      <li>Sauvegarde cloud sécurisée</li>
+      <li>Accès depuis tous vos appareils</li>
+      <li>Résiliable à tout moment</li>
+    </ul>
+
+    {erreur && <div style={{fontSize:12.5,color:COLORS.danger,marginBottom:12}}>{erreur}</div>}
+
+    <button onClick={acheter} disabled={!!enCours} style={{width:"100%",padding:"14px",borderRadius:10,border:"none",background:enCours?COLORS.inkSoft:COLORS.accent,color:"#fff",fontWeight:700,fontSize:15,cursor:enCours?"default":"pointer",marginBottom:10,fontFamily:FONT_BODY}}>
+      {enCours === "achat" ? "Paiement en cours..." : (essaiGratuit ? "Démarrer mon essai gratuit" : (expire ? "Réactiver mon abonnement" : "M'abonner"))}
+    </button>
+    <button onClick={restaurer} disabled={!!enCours} style={{width:"100%",padding:"10px",borderRadius:10,border:`1px solid ${COLORS.line}`,background:"transparent",color:COLORS.ink,fontWeight:600,fontSize:13,cursor:enCours?"default":"pointer",marginBottom:10,fontFamily:FONT_BODY}}>
+      {enCours === "restauration" ? "Restauration..." : "Restaurer mes achats"}
+    </button>
+
+    <div style={{fontSize:11,color:COLORS.inkSoft,lineHeight:1.55,textAlign:"left",marginBottom:12}}>
+      {essaiGratuit
+        ? `Le paiement de ${produit.priceString} est débité sur ${compteStore} à la fin de l'essai gratuit de ${dureeEssai}, sauf résiliation avant cette date. `
+        : `Le paiement de ${produit.priceString} est débité sur ${compteStore} à la confirmation de l'achat. `}
+      L'abonnement se renouvelle automatiquement chaque mois au même prix, sauf résiliation au moins 24 heures avant la fin de la période en cours. Tu peux le gérer ou le résilier à tout moment dans {reglagesStore}.
+      {" "}<a href="https://www.gestchantier.fr/conditions-utilisation.html" target="_blank" rel="noopener" style={lien}>Conditions d'utilisation</a>
+      {" · "}<a href="https://www.gestchantier.fr/politique-confidentialite.html" target="_blank" rel="noopener" style={lien}>Politique de confidentialité</a>
+      {ios && <>{" · "}<a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" target="_blank" rel="noopener" style={lien}>Contrat de licence Apple (EULA)</a></>}
+    </div>
+  </>;
+}
+
 function PageAbonnement({ session, statut, onRefresh, onLogout }) {
   const [loading, setLoading] = useState(false);
+  const viaStore = achatsIntegresActifs();
 
   const demarrerAbonnement = async () => {
     setLoading(true);
@@ -1022,7 +1215,8 @@ function PageAbonnement({ session, statut, onRefresh, onLogout }) {
     setLoading(false);
   };
 
-  const expire = statut === "expired" || statut === "no_subscription" || statut === "canceled" || statut === "unpaid";
+  // Sur téléphone, un nouveau compte n'a jamais eu d'essai : on ne lui dit pas qu'il est terminé.
+  const expire = statut === "expired" || statut === "canceled" || statut === "unpaid" || (statut === "no_subscription" && !viaStore);
 
   return (
     <div style={{height:"100vh",overflowY:"auto",background:COLORS.ink,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:FONT_BODY,padding:20,paddingTop:"calc(20px + env(safe-area-inset-top))",paddingBottom:"calc(20px + env(safe-area-inset-bottom))"}}>
@@ -1034,9 +1228,10 @@ function PageAbonnement({ session, statut, onRefresh, onLogout }) {
         <div style={{color:COLORS.inkSoft,fontSize:14,marginBottom:24,lineHeight:1.6}}>
           {expire
             ? "Pour continuer à utiliser Gest'Chantier, active ton abonnement mensuel."
-            : "Démarre ton essai gratuit de 14 jours, sans engagement."}
+            : (viaStore ? "Abonnement mensuel sans engagement." : "Démarre ton essai gratuit de 14 jours, sans engagement.")}
         </div>
 
+        {viaStore ? <OffreStore session={session} expire={expire} onRefresh={onRefresh}/> : <>
         <div style={{background:COLORS.lineSoft,borderRadius:14,padding:20,marginBottom:24}}>
           <div style={{fontSize:32,fontWeight:800,color:COLORS.blueprint,fontFamily:FONT_MONO}}>9,99 €<span style={{fontSize:15,fontWeight:600,color:COLORS.inkSoft,fontFamily:FONT_BODY}}>/mois</span></div>
           <div style={{fontSize:13,color:COLORS.inkSoft,marginTop:6}}>14 jours d'essai gratuit inclus</div>
@@ -1052,6 +1247,7 @@ function PageAbonnement({ session, statut, onRefresh, onLogout }) {
         <button onClick={demarrerAbonnement} disabled={loading} style={{width:"100%",padding:"14px",borderRadius:10,border:"none",background:loading?COLORS.inkSoft:COLORS.accent,color:"#fff",fontWeight:700,fontSize:15,cursor:loading?"default":"pointer",marginBottom:10,fontFamily:FONT_BODY}}>
           {loading ? "Redirection..." : (expire ? "Réactiver mon abonnement" : "Démarrer mon essai gratuit")}
         </button>
+        </>}
         <button onClick={onRefresh} style={{width:"100%",padding:"10px",borderRadius:10,border:"none",background:"transparent",color:COLORS.inkSoft,fontWeight:600,fontSize:13,cursor:"pointer",fontFamily:FONT_BODY}}>
           J'ai déjà payé, actualiser
         </button>
@@ -1500,8 +1696,16 @@ function App(){
     if (!currentSession?.user?.id) return;
     setCheckingAbo(true);
     try {
-      const result = await appelerFonction("check-subscription", { userId: currentSession.user.id });
-      setStatutAbo(result?.status || "no_subscription");
+      let statut = "no_subscription";
+      try {
+        const result = await appelerFonction("check-subscription", { userId: currentSession.user.id });
+        statut = result?.status || "no_subscription";
+      } catch (e) {}
+      // Sur téléphone, un achat App Store / Google Play tout juste validé compte aussi.
+      if (!["trialing","active"].includes(statut) && achatsIntegresActifs()) {
+        if (await verifierDroitsStore(currentSession.user.id)) statut = "active";
+      }
+      setStatutAbo(statut);
     } catch (e) {
       setStatutAbo("no_subscription");
     }
@@ -1513,6 +1717,7 @@ function App(){
   }, [session?.user?.id]);
 
   const handleLogout = async () => {
+    await deconnecterAchats();
     if (supabaseClient) await supabaseClient.auth.signOut();
     setSession(null);
     setStatutAbo(null);
