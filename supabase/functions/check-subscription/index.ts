@@ -33,9 +33,12 @@ async function statutStripe(supabase: ReturnType<typeof createClient>, userId: s
 
   let subscriptions;
   try {
+    // status "all" : un abonnement résilié compte aussi. L'écran propose alors de réactiver
+    // l'abonnement, et non un essai gratuit que create-checkout ne redonne pas.
     subscriptions = await stripe.subscriptions.list({
       customer: profil.stripe_customer_id,
-      limit: 1,
+      status: "all",
+      limit: 10,
     });
   } catch (e) {
     // Client inconnu de Stripe (par exemple créé en mode test) : pas d'abonnement.
@@ -44,7 +47,8 @@ async function statutStripe(supabase: ReturnType<typeof createClient>, userId: s
   }
   if (subscriptions.data.length === 0) return null;
 
-  const sub = subscriptions.data[0];
+  // Un abonnement en cours passe en premier ; sinon le plus récent (Stripe les renvoie du plus récent au plus ancien).
+  const sub = subscriptions.data.find((s) => ACTIFS.includes(s.status)) || subscriptions.data[0];
   return {
     status: sub.status,
     source: "stripe",
