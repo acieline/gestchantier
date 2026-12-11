@@ -47,11 +47,18 @@ Deno.serve(async (req) => {
       .maybeSingle();
 
     if (profil?.stripe_customer_id) {
-      const abonnements = await stripe.subscriptions.list({
-        customer: profil.stripe_customer_id,
-        status: "all",
-        limit: 100,
-      });
+      let abonnements: { data: { id: string; status: string }[] } = { data: [] };
+      try {
+        abonnements = await stripe.subscriptions.list({
+          customer: profil.stripe_customer_id,
+          status: "all",
+          limit: 100,
+        });
+      } catch (e) {
+        // Client inconnu de Stripe (par exemple créé en mode test) : rien à annuler,
+        // la suppression du compte doit quand même aller au bout.
+        if ((e as { code?: string }).code !== "resource_missing") throw e;
+      }
       for (const abo of abonnements.data) {
         if (!["canceled", "incomplete_expired"].includes(abo.status)) {
           await stripe.subscriptions.cancel(abo.id);
