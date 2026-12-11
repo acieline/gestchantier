@@ -1234,7 +1234,7 @@ function PageAbonnement({ session, statut, onRefresh, onLogout }) {
         {viaStore ? <OffreStore session={session} expire={expire} onRefresh={onRefresh}/> : <>
         <div style={{background:COLORS.lineSoft,borderRadius:14,padding:20,marginBottom:24}}>
           <div style={{fontSize:32,fontWeight:800,color:COLORS.blueprint,fontFamily:FONT_MONO}}>9,99 €<span style={{fontSize:15,fontWeight:600,color:COLORS.inkSoft,fontFamily:FONT_BODY}}>/mois</span></div>
-          <div style={{fontSize:13,color:COLORS.inkSoft,marginTop:6}}>14 jours d'essai gratuit inclus</div>
+          <div style={{fontSize:13,color:COLORS.inkSoft,marginTop:6}}>{expire ? "Sans engagement" : "14 jours d'essai gratuit inclus"}</div>
         </div>
 
         <ul style={{textAlign:"left",fontSize:13,color:COLORS.ink,marginBottom:24,paddingLeft:20,lineHeight:1.8}}>
