@@ -1215,19 +1215,19 @@ function PageAbonnement({ session, statut, onRefresh, onLogout }) {
     setLoading(false);
   };
 
-  // Sur téléphone, un nouveau compte n'a jamais eu d'essai : on ne lui dit pas qu'il est terminé.
-  const expire = statut === "expired" || statut === "canceled" || statut === "unpaid" || (statut === "no_subscription" && !viaStore);
+  // Un compte qui ne s'est jamais abonné (no_subscription) voit l'offre d'essai, pas un message d'expiration.
+  const expire = statut === "expired" || statut === "canceled" || statut === "unpaid";
 
   return (
     <div style={{height:"100vh",overflowY:"auto",background:COLORS.ink,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:FONT_BODY,padding:20,paddingTop:"calc(20px + env(safe-area-inset-top))",paddingBottom:"calc(20px + env(safe-area-inset-bottom))"}}>
       <div style={{background:"#fff",borderRadius:20,padding:36,width:"100%",maxWidth:440,boxShadow:"0 20px 60px rgba(0,0,0,0.35)",textAlign:"center"}}>
         <img src={LOGO_URI} style={{width:52,height:52,borderRadius:16,margin:"0 auto 16px",display:"block",objectFit:"cover"}}/>
         <div style={{fontWeight:700,fontSize:22,color:COLORS.ink,marginBottom:8,fontFamily:FONT_DISPLAY}}>
-          {expire ? "Ton essai gratuit est terminé" : "Bienvenue sur Gest'Chantier"}
+          {expire ? "Ton abonnement est terminé" : "Bienvenue sur Gest'Chantier"}
         </div>
         <div style={{color:COLORS.inkSoft,fontSize:14,marginBottom:24,lineHeight:1.6}}>
           {expire
-            ? "Pour continuer à utiliser Gest'Chantier, active ton abonnement mensuel."
+            ? "Pour continuer à utiliser Gest'Chantier, réactive ton abonnement mensuel."
             : (viaStore ? "Abonnement mensuel sans engagement." : "Démarre ton essai gratuit de 14 jours, sans engagement.")}
         </div>
 
