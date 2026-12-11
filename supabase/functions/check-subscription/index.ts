@@ -31,10 +31,17 @@ async function statutStripe(supabase: ReturnType<typeof createClient>, userId: s
 
   if (!profil?.stripe_customer_id) return null;
 
-  const subscriptions = await stripe.subscriptions.list({
-    customer: profil.stripe_customer_id,
-    limit: 1,
-  });
+  let subscriptions;
+  try {
+    subscriptions = await stripe.subscriptions.list({
+      customer: profil.stripe_customer_id,
+      limit: 1,
+    });
+  } catch (e) {
+    // Client inconnu de Stripe (par exemple créé en mode test) : pas d'abonnement.
+    if ((e as { code?: string }).code === "resource_missing") return null;
+    throw e;
+  }
   if (subscriptions.data.length === 0) return null;
 
   const sub = subscriptions.data[0];
