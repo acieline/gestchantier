@@ -10,6 +10,9 @@ const stripe = new Stripe(CLE_STRIPE, {
 // une clé réelle (sk_live / rk_live) prend le prix réel, une clé de test prend le prix de test.
 const MODE_REEL = /^(sk|rk)_live_/.test(CLE_STRIPE);
 const PRIX = MODE_REEL ? "price_1TpG9xDdwgrOHrZ9MXEBY3ys" : "price_1TnvXmDg9CZHPBHHKFA2yHSF";
+// TVA française à 20 %, comprise dans le prix : 9,99 € TTC, dont environ 1,66 € de TVA.
+// Ce taux existe dans le compte Stripe réel ; le bac à sable de test n'en a pas.
+const TVA = MODE_REEL ? "txr_1UloGTDdwgrOHrZ9SeGAsMYT" : null;
 const SITE = "https://www.gestchantier.fr";
 const JOURS_ESSAI = 14;
 
@@ -78,7 +81,7 @@ Deno.serve(async (req) => {
     const session = await stripe.checkout.sessions.create({
       customer: customerId,
       payment_method_types: ["card"],
-      line_items: [{ price: PRIX, quantity: 1 }],
+      line_items: [{ price: PRIX, quantity: 1, ...(TVA ? { tax_rates: [TVA] } : {}) }],
       mode: "subscription",
       locale: "fr",
       ...(essai ? { subscription_data: { trial_period_days: JOURS_ESSAI } } : {}),
